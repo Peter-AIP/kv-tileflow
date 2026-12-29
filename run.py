@@ -65,7 +65,7 @@ def main():
     inputs.add_argument("--file", type=Path, help="UTF-8 prompt file")
     parser.add_argument("--raw", action="store_true", help="plain completion without chat template")
     parser.add_argument("--model", help="local Llama model directory")
-    parser.add_argument("--mode", choices=MODES, default="adaptive")
+    parser.add_argument("--mode", choices=MODES, default="k4v2")
     parser.add_argument("--tile", type=int, default=64)
     parser.add_argument("--recent", type=int, default=32)
     parser.add_argument("--sink", type=int, default=4)

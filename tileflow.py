@@ -42,21 +42,27 @@ def grouped(q, heads):
     return q.float().reshape(1, heads, -1, q.size(-1))
 
 
-def probe(q, k, v, scale):
-    # Keep query groups and time in the same dimension. Each probe sees the full tile.
-    logits = grouped(q, k.size(1)) @ k.float().transpose(-1, -2) * scale
-    return logits.softmax(-1) @ v.float()
+def probe(q, k, scale):
+    return grouped(q, k.size(1)) @ k.float().transpose(-1, -2) * scale
 
 
 def seal(k, v, q, scale, mode):
     if mode != "adaptive":
         return Packed.make(k, int(mode[1]), -2), Packed.make(v, int(mode[3]), -1)
-    ref = probe(q, k, v, scale)
+    logits = probe(q, k, scale)
+    normalizer = logits.logsumexp(-1, keepdim=True)
+    ref = (logits - normalizer).exp() @ v.float()
     best, loss = None, None
     for candidate in ("k4v2", "k2v4"):
         pair = seal(k, v, q, scale, candidate)
-        pred = probe(q, pair[0].unpack(), pair[1].unpack(), scale)
-        mse = (ref - pred).square().mean().item()
+        # Renormalizing each candidate independently hides shifts in a tile's
+        # contribution relative to the rest of the sequence.
+        shifted = probe(q, pair[0].unpack(), scale) - normalizer
+        weights = shifted.clamp_max(30).exp()
+        pred = weights @ pair[1].unpack()
+        output_error = (ref - pred).square().mean()
+        mass_error = (weights.sum(-1) - 1).square().mean()
+        mse = (output_error + mass_error * v.float().square().mean()).item()
         if best is None or mse < loss:
             best, loss = pair, mse
     return best
@@ -103,17 +109,35 @@ class Layer:
         if self.tail[0].size(2):
             yield self.tail
 
+    def batches(self):
+        # Tile order does not affect a one-token causal query. Group matching
+        # layouts to amortize CPU dispatch while bounding the scratch space.
+        groups = {}
+        for key, value in self.blocks():
+            if not isinstance(key, Packed):
+                yield key, value
+                continue
+            group = groups.setdefault((key.bits, value.bits), [])
+            group.append((key, value))
+            if len(group) == 8:
+                yield stack_tiles(group)
+                group.clear()
+        for group in groups.values():
+            if group:
+                yield stack_tiles(group)
+
     def attend(self, query, scale):
         if query.size(2) != 1:
             raise ValueError("decode requires one query")
         q = grouped(query, self.prefix[0].size(1))
         peak, total, numerator = None, None, None
-        for key, value in self.blocks():
+        for key, value in self.batches():
             packed = isinstance(key, Packed)
             if packed:
                 # Move the per-channel K affine transform onto the query.
                 logits = (q * key.scale.float()) @ key.codes().transpose(-1, -2)
                 logits += (q * key.bias.float()).sum(-1, keepdim=True)
+                logits = logits.permute(1, 2, 0, 3).reshape(*q.shape[:-1], -1)
             else:
                 logits = q @ key.float().transpose(-1, -2)
             logits *= scale
@@ -124,8 +148,10 @@ class Layer:
             mass = weights.sum(-1, keepdim=True)
             if packed:
                 # Move per-token V scales onto weights and add the shared bias.
-                part = (weights * value.scale.float().transpose(-1, -2)) @ value.codes()
-                part += weights @ value.bias.float()
+                w = weights.view(*weights.shape[1:3], -1, self.tile).permute(2, 0, 1, 3)
+                part = (w * value.scale.float().transpose(-1, -2)) @ value.codes()
+                part += w @ value.bias.float()
+                part = part.sum(0, keepdim=True)
             else:
                 part = weights @ value.float()
             if peak is not None:
@@ -149,8 +175,17 @@ class Layer:
                     fp16=residual, tiles=len(self.tiles), k4=k4, v4=v4)
 
 
+def stack_tiles(group):
+    if len(group) == 1:
+        return group[0]
+    return tuple(Packed(torch.cat([x.data for x in items]),
+                        torch.cat([x.scale for x in items]),
+                        torch.cat([x.bias for x in items]), items[0].bits)
+                 for items in zip(*group))
+
+
 class Cache:
-    def __init__(self, mode="adaptive", tile=64, recent=32, sink=4):
+    def __init__(self, mode="k4v2", tile=64, recent=32, sink=4):
         if mode not in MODES or tile < 1 or min(recent, sink) < 0:
             raise ValueError("invalid cache configuration")
         self.config = (mode, tile, recent, sink)
@@ -175,7 +210,18 @@ def attention(module, query, key, value, attention_mask, scaling, **kwargs):
     layer, (k, v) = key, value
     first = layer.length == 0
     layer.append(query, k, v, scaling)
-    if first:
+    if first and query.size(2) > 1024:
+        # CPU GQA can materialize the entire square score matrix. Bound its
+        # query dimension and use absolute positions for non-square blocks.
+        out = torch.empty_like(query)
+        positions = torch.arange(query.size(2), device=query.device)
+        for start in range(0, query.size(2), 256):
+            stop = min(start + 256, query.size(2))
+            mask = positions[start:stop, None] >= positions[None, :stop]
+            out[:, :, start:stop] = F.scaled_dot_product_attention(
+                query[:, :, start:stop], k[:, :, :stop], v[:, :, :stop],
+                attn_mask=mask, enable_gqa=True, scale=scaling)
+    elif first:
         out = F.scaled_dot_product_attention(query, k, v, is_causal=True,
                                              enable_gqa=True, scale=scaling)
     else:
