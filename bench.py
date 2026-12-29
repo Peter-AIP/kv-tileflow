@@ -2,6 +2,7 @@
 import argparse
 import json
 import platform
+from pathlib import Path
 from statistics import median
 from time import perf_counter
 
@@ -57,6 +58,7 @@ def compare(model, tokens, length, tile, recent, repeat):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model")
+    parser.add_argument("--file", type=Path, help="replace synthetic inputs with a UTF-8 document")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--length", type=int, default=1024)
     parser.add_argument("--steps", type=int, default=32)
@@ -72,13 +74,16 @@ def main():
     n = args.length + args.steps + 1
     if n > model.config.max_position_embeddings:
         parser.error("context too long")
-    print(json.dumps(dict(model="local" if args.model else MODEL,
+    cases = ["document"] if args.file else args.cases
+    print(json.dumps(dict(model="local" if args.model else MODEL, cases=cases,
                           revision=None if args.model else REVISION,
                           platform=platform.system(), torch=torch.__version__,
                           transformers=transformers.__version__,
-                          **{k:v for k,v in vars(args).items() if k != "model"})), flush=True)
-    for case in args.cases:
-        text = "".join(workload(case, i) for i in range(n//8+2))
+                          **{k:v for k,v in vars(args).items()
+                             if k not in ("model", "file", "cases")})), flush=True)
+    for case in cases:
+        text = (args.file.read_text(encoding="utf-8") if args.file else
+                "".join(workload(case, i) for i in range(n//8+2)))
         ids = tokenizer(text, return_tensors="pt", verbose=False).input_ids[:, :n]
         if ids.size(1) != n:
             raise ValueError("insufficient tokens")
