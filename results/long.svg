@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 386" width="960" height="386">
+<title>KV memory, next-token agreement and CPU decode time</title>
+<rect width="960" height="386" rx="15" fill="#101c30"/>
+<g font-family="Arial, sans-serif" fill="#f1f6ff">
+<text x="32" y="44" font-size="23" font-weight="bold">KV TileFlow   /   SmolLM2-135M-Instruct</text>
+<text x="32" y="72" font-size="16" fill="#b4c8df">4,096 input + 32 forced tokens   ·   synthetic ledger   ·   CPU, 4 threads</text>
+<text x="32" y="113" font-size="14" fill="#b4c8df">CACHE</text>
+<text x="170" y="113" font-size="14" fill="#b4c8df">RESIDENT KV TENSORS</text>
+<text x="630" y="113" font-size="14" fill="#b4c8df">TOP-1 MATCH</text>
+<text x="790" y="113" font-size="14" fill="#b4c8df">MS / TOKEN</text>
+<rect x="170" y="136" width="318.00" height="17" rx="4" fill="#95a9c8"/>
+<text x="32" y="151" font-size="17" fill="#95a9c8">FP16</text>
+<text x="505" y="151" font-size="17" fill="#95a9c8">95.11 MB</text>
+<text x="630" y="151" font-size="17" fill="#95a9c8">32/32</text>
+<text x="790" y="151" font-size="17" fill="#95a9c8">134.8</text>
+<rect x="170" y="179" width="94.75" height="17" rx="4" fill="#78bafa"/>
+<text x="32" y="194" font-size="17" fill="#78bafa">K4V4</text>
+<text x="505" y="194" font-size="17" fill="#78bafa">28.34 MB</text>
+<text x="630" y="194" font-size="17" fill="#78bafa">31/32</text>
+<text x="790" y="194" font-size="17" fill="#78bafa">237.7</text>
+<rect x="170" y="222" width="75.34" height="17" rx="4" fill="#51d5be"/>
+<text x="32" y="237" font-size="17" fill="#51d5be">K4V2</text>
+<text x="505" y="237" font-size="17" fill="#51d5be">22.53 MB</text>
+<text x="630" y="237" font-size="17" fill="#51d5be">30/32</text>
+<text x="790" y="237" font-size="17" fill="#51d5be">276.7</text>
+<rect x="170" y="265" width="75.34" height="17" rx="4" fill="#78bafa"/>
+<text x="32" y="280" font-size="17" fill="#78bafa">K2V4</text>
+<text x="505" y="280" font-size="17" fill="#78bafa">22.53 MB</text>
+<text x="630" y="280" font-size="17" fill="#78bafa">29/32</text>
+<text x="790" y="280" font-size="17" fill="#78bafa">250.0</text>
+<rect x="170" y="308" width="75.34" height="17" rx="4" fill="#78bafa"/>
+<text x="32" y="323" font-size="17" fill="#78bafa">ADAPTIVE</text>
+<text x="505" y="323" font-size="17" fill="#78bafa">22.53 MB</text>
+<text x="630" y="323" font-size="17" fill="#78bafa">30/32</text>
+<text x="790" y="323" font-size="17" fill="#78bafa">252.4</text>
+<text x="32" y="363" font-size="15" fill="#b4c8df">Lower memory, slower decode. Excludes weights and temporary buffers. One run per mode.</text></g></svg>
