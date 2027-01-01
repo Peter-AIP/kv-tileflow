@@ -2,11 +2,31 @@
 
 [English](README.md) · **简体中文**
 
-在 CPU 上用压缩 KV 缓存运行 Llama 模型，自行分配 Key 和 Value 的位数，并用自己的文本测量内存、速度与输出偏差。
+在 CPU 上用压缩 KV 缓存运行 Llama。可选的 AVX2 内核在解码时直接读取 4 位 Key 和 2 位 Value。
 
-**KV 张量压缩比为 4.22×，解码速度有所下降。** 在合成物流记录上，输入 4,096 个 token、再解码 32 步，K4/V2 的缓存为 22.53 MB，FP16 为 95.11 MB。32 个位置中有 30 个首选 token 一致。CPU 解码耗时从每个 token 135 毫秒增至 277 毫秒。这里统计的只有缓存张量。
+**在 4,096 token 的合成物流记录上，K4/V2 解码速度达到本仓库 PyTorch 实现的 2.51 倍。** 每 token 中位耗时从 256.58 降至 102.21 毫秒。同机原生 FP16 耗时为 126.34 毫秒。K4/V2 驻留缓存张量占 22.53 MB，FP16 占 95.11 MB，压缩比 4.22×。
 
-![KV tensor bytes, top-1 agreement and CPU time](results/long.svg)
+![CPU 解码耗时、缓存张量和首选 token 一致率](results/cpu.png)
+
+### 试用 AVX2 后端
+
+在支持 AVX2、F16C 和 FMA3 的 x86-64 Windows 或 Linux 上准备干净的 Python 3.13 环境。将[测试用技术文档](https://raw.githubusercontent.com/Peter-AIP/specsheet-cells/3dcc871cd1bb41751fd72dadbf1d09ea5a9de2b1/README.md)保存为仓库目录下的 `document.md`，也可换成自己的 UTF-8 文件。首次运行下载固定版本的 135M 模型。编译时使用 Zig 的 C 编译器，无需 GPU。
+
+```sh
+python -m pip install -r requirements.txt ziglang==0.14.1
+python build_cpu.py
+python run.py --backend native --file document.md --raw --tokens 16
+python compare_cpu.py
+python compare_cpu.py --file document.md --length 768 --steps 64
+```
+
+原生后端支持 K4/V2 与 FP16，要求注意力头维度和块长均为 64。内核每次用向量指令处理 8 个编码，通过在线 softmax 累积注意力结果，预填充流程保持不变。其他量化模式和块长请使用默认的 PyTorch 后端。Python 中可向 `Cache` 传入 `backend="native"`。更新源码后请重新编译。
+
+[长输入原始结果](results/avx2.jsonl) · [独立文档结果](results/avx2-document.jsonl) · [内核代码](decode.c) · [反馈复测结果](https://github.com/Peter-AIP/kv-tileflow/issues/new)
+
+独立文档中，原生 K4/V2 每 token 耗时 63.99 毫秒，PyTorch K4/V2 为 109.47 毫秒，速度比为 1.71×。两次实验均在 Windows、Ryzen 7 7730U 上运行 SmolLM2-135M-Instruct，PyTorch 使用 4 线程，原生注意力循环为单线程。各模式复用自己的预填充结果，预热后交替调整执行顺序，取三轮固定输入解码的中位数。计时不含加载和预填充。FP16 和 K4/V2 的精度差异仅涉及缓存。
+
+原生 K4/V2 与 PyTorch K4/V2 在物流记录的 32 个位置和独立文档的 64 个位置上首选 token 全部一致，logits 有微小差异。与 PyTorch FP16 比较，一致数分别为 30/32 和 63/64。样本仅能说明输出偏差与解码延迟，不能代表回答准确率、整机内存或与其他引擎的速度差。五种模式的对照见[原 PyTorch 图表](results/long.svg)。
 
 ## 直接生成
 
