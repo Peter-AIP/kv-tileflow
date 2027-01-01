@@ -66,6 +66,7 @@ def main():
     parser.add_argument("--raw", action="store_true", help="plain completion without chat template")
     parser.add_argument("--model", help="local Llama model directory")
     parser.add_argument("--mode", choices=MODES, default="k4v2")
+    parser.add_argument("--backend", choices=("torch", "native"), default="torch")
     parser.add_argument("--tile", type=int, default=64)
     parser.add_argument("--recent", type=int, default=32)
     parser.add_argument("--sink", type=int, default=4)
@@ -73,7 +74,7 @@ def main():
     parser.add_argument("--tokens", type=int, default=64)
     args = parser.parse_args()
     try:
-        cache = Cache(args.mode, args.tile, args.recent, args.sink)
+        cache = Cache(args.mode, args.tile, args.recent, args.sink, args.backend)
         prompt = args.file.read_text(encoding="utf-8") if args.file else args.prompt
         model, tokenizer = load(args.model, args.threads)
         print(generate(model, tokenizer, prompt, cache, args.tokens, args.raw))

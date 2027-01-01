@@ -69,7 +69,9 @@ def seal(k, v, q, scale, mode):
 
 
 class Layer:
-    def __init__(self, mode, tile, recent, sink):
+    def __init__(self, mode, tile, recent, sink, backend="torch"):
+        self.backend = backend
+        self.decoder = None
         self.mode, self.tile, self.recent, self.sink = mode, tile, recent, sink
         self.tiles = []
         self.prefix = self.tail = None
@@ -79,6 +81,11 @@ class Layer:
         if q.size(0) != 1 or k.shape != v.shape or q.size(1) % k.size(1):
             raise ValueError("expected one stream with matching K/V and grouped heads")
         first = not self.length
+        if first and self.backend == "native":
+            from native_cpu import Decoder
+            if k.size(-1) != 64:
+                raise ValueError("native requires a head dimension of 64")
+            self.decoder = Decoder(k.size(1))
         if not first and q.size(2) != 1:
             raise ValueError("after prefill, submit one token at a time")
         self.length += k.size(2)
@@ -129,6 +136,8 @@ class Layer:
     def attend(self, query, scale):
         if query.size(2) != 1:
             raise ValueError("decode requires one query")
+        if self.decoder is not None:
+            return self.decoder(self, query, scale)
         q = grouped(query, self.prefix[0].size(1))
         peak, total, numerator = None, None, None
         for key, value in self.batches():
@@ -185,10 +194,14 @@ def stack_tiles(group):
 
 
 class Cache:
-    def __init__(self, mode="k4v2", tile=64, recent=32, sink=4):
+    def __init__(self, mode="k4v2", tile=64, recent=32, sink=4, backend="torch"):
         if mode not in MODES or tile < 1 or min(recent, sink) < 0:
             raise ValueError("invalid cache configuration")
-        self.config = (mode, tile, recent, sink)
+        if backend not in ("torch", "native"):
+            raise ValueError("unknown backend")
+        if backend == "native" and (mode not in ("k4v2", "fp16") or tile != 64):
+            raise ValueError("native requires k4v2 or fp16 and tile size 64")
+        self.config = (mode, tile, recent, sink, backend)
         self.layers = {}
 
     def get_seq_length(self, layer_idx=0):
